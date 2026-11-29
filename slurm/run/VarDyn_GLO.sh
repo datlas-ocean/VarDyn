@@ -348,6 +348,7 @@ fi
 # Waits are bounded in elapsed time, including scheduler query time.
 wait_for_marker() {
     local marker="$1" failed="$2" lock="$3"
+    local wait_timeout="${4:-$BARRIER_TIMEOUT}"
     local started=$SECONDS owner
     while [ ! -f "$marker" ]; do
         [ -f "$failed" ] || [ -f "${BARRIER_DIR}/run.failed" ] && return 1
@@ -356,7 +357,7 @@ wait_for_marker() {
             echo "ERROR: stage owner $owner disappeared while waiting for $marker" >&2
             return 1
         fi
-        if (( SECONDS - started >= BARRIER_TIMEOUT )); then
+        if (( SECONDS - started >= wait_timeout )); then
             echo "ERROR: timed out waiting for $marker (owner=${owner:-unknown})" >&2
             return 1
         fi
@@ -996,5 +997,7 @@ if claim_stage "${BARRIER_DIR}/final_merge.lock"; then
         echo "$(date '+%F %T') | WARNING: post-completion subwindow cleanup failed" >&2
     fi
 else
-    wait_for_marker "${BARRIER_DIR}/final_merge.ok" "${BARRIER_DIR}/run.failed" "${BARRIER_DIR}/final_merge.lock" || exit 1
+    # A healthy final merge can exceed the ordinary barrier timeout. Give its
+    # owner the same runtime budget as run_stage before failing the whole array.
+    wait_for_marker "${BARRIER_DIR}/final_merge.ok" "${BARRIER_DIR}/run.failed" "${BARRIER_DIR}/final_merge.lock" "$STAGE_TIMEOUT" || exit 1
 fi

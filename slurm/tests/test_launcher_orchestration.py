@@ -237,6 +237,40 @@ if wait_for_marker "$BARRIER_DIR/ready" "$BARRIER_DIR/failed" "$BARRIER_DIR/lock
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize("complete", [True, False])
+def test_final_merge_wait_uses_stage_timeout(tmp_path, complete):
+    launcher = LAUNCHER.read_text(encoding="utf-8")
+    final_wait = next(line.strip() for line in launcher.splitlines()
+                      if line.strip().startswith(
+                          'wait_for_marker "${BARRIER_DIR}/final_merge.ok"'))
+    result = _run_lock_scenario(tmp_path, f"""
+BARRIER_DIR={shlex.quote(str(tmp_path))}
+BARRIER_TIMEOUT=1
+STAGE_TIMEOUT=3
+SECONDS=0
+ticks=0
+slurm_task_is_active() {{ return 0; }}
+mkdir "$BARRIER_DIR/final_merge.lock"
+printf '101_0\\n' > "$BARRIER_DIR/final_merge.lock/owner"
+sleep() {{
+    ticks=$((ticks + 1))
+    SECONDS=$((SECONDS + 1))
+    if {str(complete).lower()} && (( ticks == 2 )); then
+        touch "$BARRIER_DIR/final_merge.ok"
+    fi
+}}
+trap 'echo ticks=$ticks' EXIT
+{final_wait}
+""")
+    if complete:
+        assert result.returncode == 0, result.stderr
+        assert "ticks=2" in result.stdout
+    else:
+        assert result.returncode == 1, result.stderr
+        assert "timed out" in result.stderr
+        assert "ticks=3" in result.stdout
+
+
 def _worker_setup(tmp_path):
     return f"""
 BARRIER_DIR={tmp_path}
