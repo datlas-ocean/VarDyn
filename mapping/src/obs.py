@@ -592,6 +592,7 @@ def _obs_alti(ds, dt_list, dict_obs, obs_name, obs_attr, dt_timestep, out_path, 
                 if isinstance(obs_attr.name_var[name], list):
                     _var = 0
                     for i,name_var in enumerate(obs_attr.name_var[name]):
+                        sign = 1
                         if obs_attr.combine_var is not None and name in obs_attr.combine_var:
                             sign = obs_attr.combine_var[name][i]
                         _var += sign * _ds[name_var]

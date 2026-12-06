@@ -748,7 +748,9 @@ OBS_SSH_SWATH = dict(
 
     name_xac = None, # name of across track coordinate (like in SWOTsimulator output files)
     
-    name_var = {'SSH':''}, # dictionnary of observed variables (keys: only SSH because altimetry; values: name of observed SSH)
+    name_var = {'SSH':''}, # Dictionary of observed variables (keys: SSH; values: variable name or list of names to combine)
+
+    combine_var = None, # Optional coefficients for each list in name_var, e.g. {'SSH':[1,-1]} subtracts the second variable from the first; defaults to summing variables
     
     subsampling = None,
     
