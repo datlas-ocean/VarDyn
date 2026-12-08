@@ -825,11 +825,51 @@ finish_merge_stage() {
     fi
 }
 
+list_time_windows() {
+    python3 - "$1" <<'PY_WINDOWS'
+import os
+import pickle
+import sys
+from datetime import datetime
+from pathlib import Path
+
+base = Path(sys.argv[1])
+try:
+    with (base / 'dates.pkl').open('rb') as stream:
+        starts, middles, ends = pickle.load(stream)
+    if not middles or not (len(starts) == len(middles) == len(ends)):
+        raise ValueError('empty or inconsistent window lists in dates.pkl')
+    windows = []
+    for middle in middles:
+        if not isinstance(middle, datetime):
+            raise ValueError(f'invalid window middle in dates.pkl: {middle!r}')
+        window = base / f'subwindow_{str(middle)[:10]}'
+        if not window.is_dir():
+            raise ValueError(f'missing expected time window: {window}')
+        windows.append(window)
+    if len(set(windows)) != len(windows):
+        raise ValueError('duplicate window directories in dates.pkl')
+except Exception as exc:
+    print(f'ERROR: cannot load time windows from {base / "dates.pkl"}: {exc}',
+          file=sys.stderr)
+    raise SystemExit(1)
+# Validate the entire list before publishing any paths. Preserve metadata order:
+# spatial merging uses the same indices from dates.pkl.
+for window in windows:
+    sys.stdout.buffer.write(os.fsencode(window) + b'\0')
+PY_WINDOWS
+}
+
 init_merge_args
 
 # --------------- SEQUENTIAL TIME WINDOWS, TILE DISPATCH ---------------
 if ! $MERGE_TIME_ONLY; then
-mapfile -d '' -t TIME_WINDOWS < <(find "$BASE_DIR" -mindepth 1 -maxdepth 1 -type d -name 'subwindow_*' -print0 | LC_ALL=C sort -z)
+WINDOW_LIST="${BARRIER_DIR}/time_windows_${ARRAY_ID}.list"
+if ! list_time_windows "$BASE_DIR" > "$WINDOW_LIST"; then
+    die "Cannot select prepared time windows from $BASE_DIR/dates.pkl"
+fi
+mapfile -d '' -t TIME_WINDOWS < "$WINDOW_LIST"
+rm -f "$WINDOW_LIST"
 (( ${#TIME_WINDOWS[@]} )) || die "No time windows found in $BASE_DIR"
 IW=0
 

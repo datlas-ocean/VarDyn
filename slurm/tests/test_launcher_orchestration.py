@@ -3,12 +3,58 @@ import re
 from pathlib import Path
 import subprocess
 import shlex
+import pickle
+from datetime import datetime
 
 import pytest
 
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 LAUNCHER = REPOSITORY / "slurm" / "run" / "VarDyn_GLO.sh"
+
+
+def _write_window_dates(base, dates):
+    middles = [datetime.fromisoformat(date) for date in dates]
+    with (base / 'dates.pkl').open('wb') as stream:
+        pickle.dump((middles, middles, middles), stream)
+
+
+def _select_windows(base):
+    launcher = LAUNCHER.read_text()
+    function = re.search(r'^list_time_windows\(\) \{.*?^\}',
+                         launcher, re.M | re.S).group()
+    return subprocess.run(
+        ['bash', '-c', function + '\nlist_time_windows "$1"', 'bash', str(base)],
+        capture_output=True, timeout=10,
+    )
+
+
+def test_window_selection_ignores_stale_directory_and_preserves_metadata_order(tmp_path):
+    base = tmp_path / 'experiment with spaces'
+    base.mkdir()
+    # Metadata order must also be the order used by --iw_start/--iw_end.
+    dates = ['2023-12-12', '2023-11-02']
+    _write_window_dates(base, dates)
+    for date in dates + ['2023-12-06']:
+        (base / f'subwindow_{date}').mkdir()
+    result = _select_windows(base)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split(b'\0') == [
+        os.fsencode(base / f'subwindow_{date}') for date in dates
+    ] + [b'']
+
+
+@pytest.mark.parametrize('metadata', ['missing', 'corrupt', 'missing_window'])
+def test_window_selection_fails_without_valid_expected_windows(tmp_path, metadata):
+    (tmp_path / 'subwindow_2023-12-06').mkdir()
+    if metadata == 'corrupt':
+        (tmp_path / 'dates.pkl').write_bytes(b'invalid pickle')
+    elif metadata == 'missing_window':
+        _write_window_dates(tmp_path, ['2023-12-12'])
+    result = _select_windows(tmp_path)
+    assert result.returncode != 0
+    assert result.stdout == b''
+    assert b'dates.pkl' in result.stderr or b'subwindow_2023-12-12' in result.stderr
 
 
 def _tile_lock_functions() -> str:
@@ -20,7 +66,7 @@ def _tile_lock_functions() -> str:
              "process_available_tiles", "wait_for_spatial_merge_parts",
              "init_merge_args", "merge_outputs", "publish_marker", "claim_stage",
              "finish_merge_stage", "submit_continuation", "incomplete_owners_are_active",
-             "initialize_run_state", "window_tile_state")
+             "initialize_run_state", "window_tile_state", "list_time_windows")
     return "\n".join(re.search(
         rf"^{name}\(\) \{{.*?^\}}", launcher, re.M | re.S).group()
         for name in names)
@@ -715,6 +761,9 @@ printf '404_1\n' > "$BARRIER_DIR/tile2/.tile_running.lock/job_id"
 
 
 def test_restart_continuation_keeps_completed_tiles_and_rebuilds_every_window(tmp_path):
+    base = tmp_path / 'experiment'
+    base.mkdir()
+    _write_window_dates(base, ['2024-04-10', '2024-05-20'])
     main = LAUNCHER.read_text().split('\ninit_merge_args\n', 1)[1]
     setup = _worker_setup(tmp_path) + r'''
 die() { echo "$*" >&2; exit 99; }
@@ -799,6 +848,7 @@ def test_merge_flow_preserves_options_and_publication_order(tmp_path, zarr, alre
     base = tmp_path / 'experiment with spaces'
     window = base / 'subwindow_2023-01-26'
     (window / 'subwindow_0_0').mkdir(parents=True)
+    _write_window_dates(base, ['2023-01-26'])
     if already_done:
         (window / '.window_complete_all.ok').touch()
     main = LAUNCHER.read_text().split('\ninit_merge_args\n', 1)[1]
